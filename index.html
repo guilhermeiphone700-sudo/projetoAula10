@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="pt">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Pesquisar Filmes (JSON) — Bootstrap</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+      body { padding-top: 2rem; }
+      .card-title { font-size: 1.05rem; }
+      .small-muted { font-size: .85rem; color: #6c757d; }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="row mb-3">
+        <div class="col-12">
+          <h1 class="h3">Pesquisar pelos cabeçalhos do ficheiro JSON</h1>
+          <p class="small-muted">Fonte: <a href="https://jsonfakery.com/movies/infinite-scroll" target="_blank" rel="noopener">jsonfakery.com/movies/infinite-scroll</a></p>
+        </div>
+      </div>
+
+      <div class="row g-2 align-items-center mb-3">
+        <div class="col-md-4">
+          <label for="fieldSelect" class="form-label">Escolher cabeçalho</label>
+          <select id="fieldSelect" class="form-select">
+            <option value="">Carregando cabeçalhos...</option>
+          </select>
+        </div>
+        <div class="col-md-6">
+          <label for="searchInput" class="form-label">Termo de pesquisa</label>
+          <input id="searchInput" type="search" class="form-control" placeholder="Escreva o termo e veja os resultados em tempo real">
+        </div>
+        <div class="col-md-2 d-flex align-items-end">
+          <button id="clearBtn" class="btn btn-outline-secondary w-100">Limpar</button>
+        </div>
+      </div>
+
+      <div class="row mb-3">
+        <div class="col-12">
+          <div id="status" class="text-muted">A esperar dados...</div>
+        </div>
+      </div>
+
+      <div class="row mb-3">
+        <div class="col-12">
+          <h5 class="h6">Campos disponíveis para pesquisa</h5>
+          <div class="table-responsive">
+            <table id="fieldsTable" class="table table-sm table-bordered">
+              <thead class="table-light">
+                <tr>
+                  <th>Field</th>
+                  <th>Exemplo</th>
+                  <th>Tipo</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td colspan="3" class="text-center">A carregar campos...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="results" class="row gy-3"></div>
+
+      <div class="row mt-4">
+        <div class="col-12 small-muted">
+          <p>Nota: O select é preenchido com as chaves (propriedades) do primeiro item retornado pelo endpoint. Para campos complexos (arrays/objetos) a pesquisa faz toString e procura o termo; para melhores resultados escolha campos simples (ex.: <code>original_title</code>, <code>overview</code>, <code>release_date</code> etc.).</p>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const API = 'https://jsonfakery.com/movies/infinite-scroll';
+      const fieldSelect = document.getElementById('fieldSelect');
+      const searchInput = document.getElementById('searchInput');
+      const resultsEl = document.getElementById('results');
+      const statusEl = document.getElementById('status');
+      const clearBtn = document.getElementById('clearBtn');
+
+      let movies = [];
+
+      function setStatus(text) {
+        statusEl.textContent = text;
+      }
+
+      async function loadData() {
+        setStatus('A carregar dados...');
+        try {
+          const res = await fetch(API);
+          if (!res.ok) throw new Error('Resposta não ok: ' + res.status);
+          const json = await res.json();
+          movies = Array.isArray(json.data) ? json.data : (Array.isArray(json) ? json : []);
+          if (!movies.length) {
+            setStatus('Nenhum item encontrado na resposta.');
+            fieldSelect.innerHTML = '<option value="">-- vazio --</option>';
+            return;
+          }
+
+          populateFields(movies[0]);
+          setStatus('Dados carregados. ' + movies.length + ' itens (mostrando correspondências).');
+          // mostrar tudo inicialmente
+          renderResults(movies.slice(0, 20));
+        } catch (err) {
+          console.error(err);
+          setStatus('Erro ao carregar JSON — ver console. Se for CORS, abra via servidor local ou use proxy CORS.');
+          fieldSelect.innerHTML = '<option value="">Erro ao carregar cabeçalhos</option>';
+        }
+      }
+
+      function populateFields(sample) {
+        const keys = Object.keys(sample || {});
+        const preferred = ['original_title','movie_id','original_language','release_date','popularity','vote_average','overview','id'];
+        const ordered = Array.from(new Set([...preferred.filter(k=>keys.includes(k)), ...keys]));
+        fieldSelect.innerHTML = '<option value="">-- escolher campo --</option>' + ordered.map(k=>`<option value="${k}">${k}</option>`).join('');
+        renderFieldsTable(ordered, sample);
+      }
+
+      function renderFieldsTable(keys, sample) {
+        const tbody = document.querySelector('#fieldsTable tbody');
+        if (!tbody) return;
+        tbody.innerHTML = '';
+        keys.forEach(k => {
+          const v = sample && sample[k] !== undefined ? sample[k] : '';
+          const tr = document.createElement('tr');
+          const tdField = document.createElement('td');
+          tdField.textContent = k;
+          const tdSample = document.createElement('td');
+          tdSample.textContent = formatSample(v);
+          const tdType = document.createElement('td');
+          tdType.textContent = detectType(v);
+          tr.appendChild(tdField);
+          tr.appendChild(tdSample);
+          tr.appendChild(tdType);
+          tbody.appendChild(tr);
+        });
+      }
+
+      function formatSample(v) {
+        if (v === null || v === undefined) return '';
+        try {
+          if (typeof v === 'object') {
+            if (Array.isArray(v)) return '[' + v.slice(0,3).map(x=>truncate(String(x))).join(', ') + (v.length>3?'…]':' ]');
+            return truncate(JSON.stringify(v).slice(0,200));
+          }
+          return truncate(String(v));
+        } catch(e) {
+          return String(v);
+        }
+      }
+
+      function detectType(v) {
+        if (v === null) return 'null';
+        if (v === undefined) return 'undefined';
+        if (Array.isArray(v)) return 'array';
+        return typeof v;
+      }
+
+      function truncate(s, n = 80) { return s.length > n ? s.slice(0,n) + '…' : s; }
+
+      function renderResults(items) {
+        resultsEl.innerHTML = '';
+        if (!items || items.length === 0) {
+          resultsEl.innerHTML = '<div class="col-12 alert alert-warning">Sem resultados.</div>';
+          return;
+        }
+
+        const fragment = document.createDocumentFragment();
+        items.forEach(item => {
+          const col = document.createElement('div');
+          col.className = 'col-12 col-md-6 col-lg-4';
+          const valTitle = item.original_title || item.title || item.name || '— sem título —';
+          const card = document.createElement('div');
+          card.className = 'card h-100';
+          card.innerHTML = `
+            <div class="card-body d-flex flex-column">
+              <h5 class="card-title">${escapeHtml(valTitle)}</h5>
+              <p class="card-text small-muted mb-2">ID: ${escapeHtml(String(item.movie_id || item.id || '—'))} — <span class="text-muted">${escapeHtml(String(item.release_date || ''))}</span></p>
+              <p class="card-text">${escapeHtml(String(item.overview || '').slice(0,200))}${(item.overview && item.overview.length>200)?'…':''}</p>
+              <div class="mt-auto small-muted">Campo selecionado: <strong>${escapeHtml(String(currentField || '—'))}</strong></div>
+            </div>
+          `;
+          col.appendChild(card);
+          fragment.appendChild(col);
+        });
+        resultsEl.appendChild(fragment);
+      }
+
+      // util
+      function escapeHtml(s) {
+        return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+      }
+
+      let currentField = '';
+
+      function filterAndRender() {
+        const term = searchInput.value.trim().toLowerCase();
+        const field = fieldSelect.value;
+        currentField = field;
+        if (!field) {
+          setStatus('Escolha um cabeçalho para pesquisar.');
+          resultsEl.innerHTML = '<div class="col-12 alert alert-info">Escolha um cabeçalho no menu e escreva um termo para pesquisar.</div>';
+          return;
+        }
+
+        setStatus(`Filtrando por "${field}" ${term?(' com termo "'+term+'"'):''}...`);
+        const matches = movies.filter(item => {
+          let v = item[field];
+          if (v === undefined || v === null) return false;
+          // para arrays/objetos convertemos para string
+          try { v = Array.isArray(v) || typeof v === 'object' ? JSON.stringify(v) : String(v); } catch(e) { v = String(v); }
+          return v.toLowerCase().includes(term);
+        });
+
+        setStatus(`Encontrados ${matches.length} resultados para campo "${field}"${term?(' com "'+term+'"'):''}.`);
+        renderResults(matches.slice(0, 60));
+      }
+
+      fieldSelect.addEventListener('change', () => filterAndRender());
+      searchInput.addEventListener('input', debounce(() => filterAndRender(), 250));
+      clearBtn.addEventListener('click', () => { searchInput.value = ''; fieldSelect.value = ''; renderResults([]); setStatus('Limpo. Escolha um cabeçalho para pesquisar.'); });
+      function debounce(fn, wait) {
+        let t;
+        return (...args) => {
+          clearTimeout(t);
+          t = setTimeout(() => fn(...args), wait);
+        };
+      }
+
+      loadData();
+    </script>
+  </body>
+</html>
